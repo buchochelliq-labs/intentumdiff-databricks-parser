@@ -260,6 +260,12 @@ fn parse_job(val: &Value, source: &str, is_json: bool) -> String {
 }
 
 fn process_impl(source: &str) -> String {
+    // Empty or whitespace-only input is an empty job, not a parse error: the SDK conformance
+    // suite requires a real tree here.
+    if source.trim().is_empty() {
+        return serde_json::to_string(&leaf("0", "job", "job"))
+            .unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() }).to_string());
+    }
     // Try YAML first (superset of JSON); fall back to serde_json for pure JSON
     let (val, is_json) = if let Ok(v) = serde_yaml::from_str::<Value>(source) {
         (v, false)
@@ -322,6 +328,34 @@ export!(DatabricksParser);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn compliance_process(source: &str) -> String {
+        DatabricksParser::process(source.to_string(), "databricks-workflow".to_string(), String::new())
+    }
+
+    fn compliance_detect(filename: &str, content: &str) -> String {
+        DatabricksParser::detect_language(filename.to_string(), content.to_string())
+    }
+
+    intentumdiff_plugin_sdk::plugin_compliance_tests! {
+        process: compliance_process,
+        detect_fn: compliance_detect,
+        detect_cases: [
+            ("job.yml", "resources:\n  jobs:\n    nightly:\n      tasks:\n        - task_key: ingest\n          notebook_task:\n            notebook_path: /etl/ingest\n", "databricks-workflow"),
+            ("job.yaml", "resources:\n  jobs:\n    nightly:\n      tasks:\n        - task_key: ingest\n          notebook_task:\n            notebook_path: /etl/ingest\n", "databricks-workflow"),
+            ("job.json", "{\"tasks\": [{\"notebook_task\": {}}]}", "databricks-workflow"),
+            ("job.yml", "name: x\n", ""),
+            ("notes.txt", "resources:\n  jobs:\n    nightly:\n      tasks:\n        - task_key: ingest\n          notebook_task:\n            notebook_path: /etl/ingest\n", ""),
+        ],
+        grammar_id: "databricks-workflow",
+        language_ids: ["databricks-workflow", "databricks"],
+        samples: [
+            &DatabricksParser::example("databricks-workflow".to_string()).old,
+            &DatabricksParser::example("databricks-workflow".to_string()).new,
+        ],
+        exported_grammar_id: DatabricksParser::grammar_id,
+        exported_language_ids: DatabricksParser::language_ids,
+    }
     use crate::exports::intentdiff::plugin::parser::Guest;
     use intentumdiff_plugin_sdk::testing as t;
 
